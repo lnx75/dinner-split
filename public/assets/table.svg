@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -24 400 232" fill="none">
+  <defs>
+    <g id="dumpling" stroke-linejoin="round">
+      <path d="M-36 4Q-35-15-20-20Q2-30 24-16Q32-10 36 4Q6 36-36 4Z" fill="#db9946" transform="translate(0 3)"/>
+      <path d="M-36 4Q-37-4-30-7Q-32-15-22-15Q-18-24-10-20Q-4-27 3-21Q10-25 17-17Q26-18 27-10Q36-7 35 3Q5 32-36 4Z" stroke="#c27a35" stroke-width="1.5" fill="#ffd88a"/>
+      <path d="M-32 3Q-20-11-5-10Q18-11 31 3Q0 24-32 3" fill="#ffedbb"/>
+      <path d="M-28-7l7 4m0-11 5 7m7-12 3 8m10-9-1 9m13-6-4 8m14-1-6 6" stroke="#d89746" stroke-linecap="round" stroke-width="2.2"/>
+      <g fill="#549060"><path d="m-6-4 5 1-2 5-4-1zM4 5l5-4 2 3-6 4z"/></g>
+    </g>
+    <g id="leaf"><path fill="#76b793" d="M0 0Q-5-25 30-32Q28-4 0 0Z"/><path stroke="#387860" stroke-width="1.6" d="M0 0l21-23"/></g>
+    <g id="stars" fill="#ffe7a4"><path d="M0-8Q1-1 7 0Q1 1 0 8Q-1 1-7 0Q-1-1 0-8"/><circle cx="15" cy="-13" r="2"/></g>
+  </defs>
+  <g transform="translate(204 88)">
+    <circle r="106" cx="3" cy="9" fill="#052f27" opacity=".27"/>
+    <circle r="104" fill="#f9eacb"/>
+    <circle r="100" fill="#fff8e5" stroke="#fffef6" stroke-width="4"/>
+    <circle r="92" stroke="#75a28f" stroke-width="2"/>
+    <circle r="86" stroke="#75a28f" stroke-width="4" stroke-dasharray="1.5 6.23"/>
+    <circle r="78" fill="#f3dfbc"/>
+    <circle r="76" cy="3" fill="#fff3d7"/>
+    <use href="#dumpling" transform="translate(-19 -47) rotate(-22) scale(.92)"/>
+    <use href="#dumpling" transform="translate(35 -29) rotate(57)"/>
+    <use href="#dumpling" transform="translate(-42 -1) rotate(-80) scale(.9)"/>
+    <use href="#dumpling" transform="translate(4 1) rotate(14) scale(.89)"/>
+    <use href="#dumpling" transform="translate(-22 45) rotate(34)"/>
+    <use href="#dumpling" transform="translate(34 36) rotate(-46)"/>
+    <use href="#leaf" transform="translate(14 26) rotate(179) scale(.65)"/>
+    <use href="#leaf" transform="translate(15 26) rotate(-76) scale(.72)"/>
+  </g>
+  <g transform="translate(55 103)">
+    <circle cy="6" r="35" fill="#063a30" opacity=".35"/>
+    <circle r="34" fill="#fffbec"/><circle r="29" fill="#dfc9a3"/>
+    <circle r="25" cy="1" fill="#763b27"/><circle r="20" cx="3" cy="3" fill="#542c25"/>
+    <path d="M-19-5q3-11 16-13" stroke="#cf884b" stroke-width="3" stroke-linecap="round"/>
+    <g fill="#e76437"><circle cx="8" cy="-7" r="6"/><circle cx="-4" cy="8" r="5"/></g>
+    <g fill="#ffe6a4"><circle cx="10" cy="-9" r="2"/><circle cx="-6" cy="9" r="1.5"/><circle cx="12" cy="11" r="1.5"/></g>
+  </g>
+  <g transform="translate(340 95) rotate(16)">
+    <rect x="-27" y="28" width="55" height="14" rx="6" fill="#7faf9e"/>
+    <path fill="#ffe1a0" d="M-13-104h8l-2 181h-4zM6-101h8L11 80H7z"/>
+    <path stroke="#bf6d39" stroke-width="4" d="M-13-64h8m-8 7h8m-8 7h8m11-11h8m-8 7h8m-8 7h8"/>
+  </g>
+  <use href="#leaf" transform="translate(108 46) rotate(-80)"/><use href="#leaf" transform="translate(108 46) rotate(-125) scale(.8)"/>
+  <use href="#stars" x="38" y="38"/><use href="#stars" x="102" y="152"/><use href="#stars" x="373" y="124"/>
+</svg>

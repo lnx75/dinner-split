@@ -74,6 +74,7 @@ export function calculateLedger(state) {
   });
   const advanceIds = new Set();
   let paidCents = 0;
+  const expenseById = new Map(expenses.map(item => [item.id, item]));
   const paidByExpense = new Map(expenses.map(expense => [expense.id, 0]));
   for (const advance of state.advances ?? []) {
     if (!advance || typeof advance.id !== 'string' || advanceIds.has(advance.id) ||
@@ -83,7 +84,7 @@ export function calculateLedger(state) {
     }
     advanceIds.add(advance.id);
     const expensePaid = paidByExpense.get(advance.expenseId) + advance.amountCents;
-    if (expensePaid > expenses.find(expense => expense.id === advance.expenseId).amountCents) throw new Error('该笔费用的垫付合计不能超过费用金额。');
+    if (expensePaid > expenseById.get(advance.expenseId).amountCents) throw new Error('该笔费用的垫付合计不能超过费用金额。');
     paidByExpense.set(advance.expenseId, expensePaid);
     byId.get(advance.memberId).paidCents += advance.amountCents;
     paidCents += advance.amountCents;

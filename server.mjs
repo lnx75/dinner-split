@@ -598,7 +598,7 @@ export async function createApp({ initialAdminPassword = process.env.ADMIN_PASSW
   }
   function authorize(request, { admin = false, editor = false, csrf = false } = {}) {
     const auth = getSession(request);
-    if (!auth) throw new ApiError(401, 'login_required', '请先登录后再修改数据。');
+    if (!auth) throw new ApiError(401, 'login_required', '请先登录后再访问。');
     if (admin && auth.user.role !== 'admin') throw new ApiError(403, 'admin_required', '此操作仅限管理员。');
     if (editor && !['admin', 'editor'].includes(auth.user.role)) throw new ApiError(403, 'editor_required', '此操作仅限管理员或编辑者。');
     if (csrf && request.headers['x-csrf-token'] !== auth.session.csrfToken) {
@@ -786,6 +786,34 @@ export async function createApp({ initialAdminPassword = process.env.ADMIN_PASSW
           return 'public';
         }, () => authorize(request, permission));
         return send(response, 200, result);
+      }
+      // Record the balance in one versioned transaction, including partially paid dishes.
+      if (pathname === '/api/admin/bill/cover' && method === 'POST') {
+        const permission = { editor: true, csrf: true };
+        authorize(request, permission);
+        const body = await readJson(request);
+        knownKeys(body, ['version', 'memberId'], '整单垫付');
+        const result = await mutate(next => {
+          const auth = authorize(request, permission);
+          checkVersion(body, next);
+          const payer = next.members.find(member => member.id === body.memberId);
+          if (!payer) throw new ApiError(422, 'validation_error', '请选择有效的垫付人。');
+          const ledger = calculateLedger(next);
+          const unpaid = ledger.expenses.filter(item => item.unrecordedCents > 0);
+          if (!unpaid.length) throw new ApiError(422, 'already_covered', '没有需要补记的垫付。');
+          if (next.advances.length + unpaid.length > 1000) throw new ApiError(422, 'advance_limit', '每次聚餐最多支持 1000 笔垫付。');
+          const now = new Date().toISOString();
+          for (const item of unpaid) {
+            next.advances.push({
+              id: randomUUID(), expenseId: item.id, memberId: payer.id, amountCents: item.unrecordedCents,
+              note: '', createdAt: now, updatedAt: now,
+            });
+          }
+          next.version += 1;
+          appendAudit(next, request, auth, 'bill.covered', `为「${payer.name}」补记 ${unpaid.length} 笔垫付，共 ${money(ledger.unrecordedCents)}`);
+          return 'public';
+        }, () => authorize(request, permission));
+        return send(response, 201, result);
       }
       const advanceMatch = pathname.match(/^\/api\/admin\/advances\/([^/]+)$/);
       if ((pathname === '/api/admin/advances' && method === 'POST') || (advanceMatch && ['PATCH', 'DELETE'].includes(method))) {

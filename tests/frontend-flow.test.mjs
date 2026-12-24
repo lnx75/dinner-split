@@ -218,3 +218,92 @@ test('revoked account and password changes clear cached member, amount, content 
  const app=harness();app.node('admin-members').innerHTML='private member';app.node('detail-content').innerHTML='private bill';app.evaluate("content.texts.brandName='private name';content.images.sidebar.src='/media/private.png';accountSessionEnded()");
  assert.equal(app.evaluate('state'),null);assert.equal(app.evaluate('accounts.length'),0);assert.equal(app.node('admin-members').innerHTML,'');assert.equal(app.node('detail-content').innerHTML,'');assert.equal(app.evaluate('content.texts.brandName'),DEFAULT_CONTENT.texts.brandName);
 });
+
+test('continuous entry saves one dish at a time, resets to everyone and reuses people only on request',async()=>{
+  const remote=fixture();
+  const app=harness(async(path,options)=>{
+    const body=JSON.parse(options.body);
+    remote.expenses.push({id:'dish',...body});remote.version++;
+    return remote;
+  });
+  await app.evaluate('openExpenseEditor()');
+  app.node('expense-edit-form.title').value='蒸鱼';app.node('expense-edit-form.amount').value='60';
+  app.evaluate("expenseEditorDraft=new Set(['b'])");
+  await app.evaluate('saveExpenseEditor(true)');
+  assert.equal(app.node('expense-dialog').open,true);
+  assert.equal(app.calls.length,1);
+  assert.equal(app.evaluate('expenseEditorDraft.size'),2);
+  app.node('expense-previous').listeners.get('click')[0]();
+  assert.equal(app.evaluate("expenseEditorDraft.has('b')"),true);
+  assert.equal(app.evaluate("expenseEditorDraft.has('a')"),false);
+  assert.equal(app.evaluate("ledger.people[1].totalCents"),6150);
+  assert.equal(app.node('bar-total').textContent,'¥63.00');
+});
+
+test('per-dish preview distributes extra cents in the exact ledger order, regardless of checkbox order',()=>{
+  const app=harness();
+  app.evaluate("state.members.push({id:'c',name:'丙',order:2});previewAllocation('expense-preview',1001,new Set(['c','a','b']))");
+  assert.match(app.node('expense-preview').textContent,/甲、乙 各 ¥3.34，.*¥3.33/);
+  app.evaluate("previewAllocation('expense-preview',101,new Set(['b','a']))");
+  assert.match(app.node('expense-preview').textContent,/甲 ¥0.51，.*¥0.50/);
+  app.evaluate("previewAllocation('expense-preview',101,new Set())");
+  assert.match(app.node('expense-preview').textContent,/勾选/);
+});
+
+test('copied bill omits internal data, unused members and transfer instructions until fully covered',()=>{
+  const app=harness();
+  app.evaluate("state.members[0].note='私有手机';state.members.push({id:'c',name:'丙',order:2});state.advances=[{id:'adv1',expenseId:'food',memberId:'a',amountCents:100}];renderSummary()");
+  const partial=app.evaluate('billText()');
+  assert.match(partial,/合计 ¥3.00/);assert.match(partial,/尚未记全/);
+  assert.doesNotMatch(partial,/私有手机|丙|→|adv1|editor|g1/);
+  app.evaluate("state.advances.push({id:'adv2',expenseId:'drink',memberId:'a',amountCents:200});renderSummary()");
+  assert.match(app.evaluate('billText()'),/乙 → 甲  +¥1.50/);
+});
+
+test('settlement refreshes the version before display, and hides stale transfers during an open dialog',async()=>{
+  const app=harness(async path=>path==='/api/content'?DEFAULT_CONTENT:fixture(2));
+  app.evaluate('renderSummary()');
+  const open=app.node('settlement-section').listeners.get('click')[0];
+  await open();
+  assert.equal(app.evaluate('state.version'),2);assert.equal(app.node('settle-dialog').open,false);
+  await open();assert.equal(app.node('settle-dialog').open,true);
+  app.node('settlement-plan').innerHTML='old transfer';
+  app.node('copy-fallback').value='old copy';
+  app.evaluate('pendingRemote=structuredClone(state);pendingRemote.version++;renderSync()');
+  assert.equal(app.node('settlement-plan').innerHTML,'');
+  assert.equal(app.node('copy-fallback').value,'');
+  assert.equal(app.node('cover-save').disabled,true);
+  assert.throws(()=>app.evaluate('ensureCurrentBill()'));
+});
+
+test('logout removes settlement, search, previews and receipt text from the document',()=>{
+  const app=harness();
+  app.evaluate('renderSummary()');
+  for(const id of ['dish-search','copy-fallback'])app.node(id).value='private text';
+  for(const id of ['cover-payer','advance-list','settlement-summary','settlement-plan'])app.node(id).innerHTML='private text';
+  for(const id of ['picker-preview','expense-preview','cover-save','record-label'])app.node(id).textContent='private text';
+  app.evaluate('sealPrivateView()');
+  for(const id of ['dish-search','copy-fallback'])assert.equal(app.node(id).value,'');
+  for(const id of ['cover-payer','advance-list','settlement-summary','settlement-plan'])assert.equal(app.node(id).innerHTML,'');
+  for(const id of ['picker-preview','expense-preview','cover-save','record-label'])assert.equal(app.node(id).textContent,'');
+});
+
+test('correcting a previously invalid draft to its last valid amount requeues the unsaved edit',async()=>{
+  const app=harness();
+  const input=app.query('[data-amount="food"]'),change=app.node('expense-grid').listeners.get('input')[0];
+  input.value='4';change({target:{closest:()=>input}});
+  input.value='4.';change({target:{closest:()=>input}});
+  await app.evaluate('flushSaves()');
+  assert.equal(app.calls.length,0);
+  input.value='4.00';change({target:{closest:()=>input}});
+  assert.equal(app.evaluate('invalidInputs.size'),0);
+  assert.equal(app.evaluate("dirty.get('food')"),2);
+});
+
+test('same-name payers and participants remain distinguishable in the receipt and transfer plan',()=>{
+  const app=harness();
+  app.evaluate("state.members[0].name='小王';state.members[1].name='小王';state.advances=[{id:'adv1',expenseId:'food',memberId:'a',amountCents:100},{id:'adv2',expenseId:'drink',memberId:'a',amountCents:200}];renderSummary();");
+  assert.match(app.evaluate('billText()'),/小王（成员 2） → 小王（成员 1）  +¥1.50/);
+  assert.match(app.evaluate('settlementMarkup(ledger)'),/小王（成员 2）/);
+  assert.match(app.node('people-grid').innerHTML,/小王（成员 1）/);
+});

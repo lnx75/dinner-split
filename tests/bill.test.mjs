@@ -263,3 +263,37 @@ test('concurrent advance and full expense writes enforce versions without partia
   for (const key of ['title', 'amountCents', 'participantIds']) assert.deepEqual(after.expenses[0][key], committed[key]);
   assert.equal(after.version, before.version + 1);
 });
+
+test('one payer covers only the outstanding cents, atomically, including dishes they did not eat', async t => {
+  const f = await fixture(t), editor = await f.login('editor');
+  await f.write('/api/admin/expenses', editor, {title: '小菜', amountCents: 502, participantIds: ['a']});
+  await f.write('/api/admin/expenses', editor, {title: '免费', amountCents: 0, participantIds: []});
+  await f.write('/api/admin/advances', editor, {expenseId:'dinner',memberId:'a',amountCents:401});
+  const before = await f.state(), route = '/api/admin/bill/cover';
+  const body = {version:before.version,memberId:'b'};
+  const request = () => f.request(route,{method:'POST',auth:editor,body});
+  const results = await Promise.all([request(),request()]);
+  assert.deepEqual(results.map(r=>r.status).sort(), [201,409]);
+  const after = await f.state();
+  assert.equal(after.version, before.version+1);
+  assert.deepEqual(after.advances[0],before.advances[0]);
+  assert.deepEqual(after.advances.slice(1).map(item=>[item.memberId,item.amountCents]),[['b',600],['b',502]]);
+  const ledger = calculateLedger(after);
+  assert.equal(ledger.settlementReady,true);
+  assert.equal(ledger.paidCents,1503);
+  assert.equal((await f.read()).auditLogs.filter(log=>log.action==='bill.covered').length,1);
+  assert.equal((await f.write(route,editor,{memberId:'a'})).data.error,'already_covered');
+  await f.restart();
+  assert.deepEqual(await f.state(),after);
+});
+
+test('cover operation rejects anonymous, forged, stale and invalid requests without partial writes',async t=>{
+  const f = await fixture(t), auth = await f.login(), before = await f.state();
+  const route = '/api/admin/bill/cover', body = {version:before.version,memberId:'a'};
+  assert.equal((await f.request(route,{method:'POST',body})).status,401);
+  assert.equal((await f.request(route,{method:'POST',body,auth,headers:{'X-CSRF-Token':''}})).status,403);
+  for(const [fields,status] of [[{memberId:'missing'},422],[{amountCents:15},422],[{version:0},409]]) {
+    assert.equal((await f.write(route,auth,{...body,...fields})).status,status);
+  }
+  assert.deepEqual(await f.state(),before);
+});

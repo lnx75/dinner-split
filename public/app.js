@@ -4,6 +4,11 @@ import { CONTENT_TEXT_FIELDS, DEFAULT_CONTENT, isContentImageSource } from './co
 
 const $ = id => document.getElementById(id);
 const paths = {
+  plus:'<path d="M12 5v14M5 12h14"/>',
+  copy:'<rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 5V3H5a2 2 0 0 0-2 2v10h2"/>',
+  search:'<circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>',
+  pencil:'<path d="m15 5 4 4M4 16l-1 5 5-1L21 7l-4-4Z"/>',
+  bowl:'<path d="M3 12h18a9 9 0 0 1-18 0Zm5 9h8M5 12q2-8 10-4 4 0 4 4M12 7l6-5m-2 6 6-3"/>',
   grid:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   shield:'<path d="M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6z"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',
   history:'<path d="M3 11a9 9 0 1 1 2.7 7M3 4v7h7"/><path d="M12 7v5l3 2"/>',
@@ -23,7 +28,7 @@ const icon = name => `<svg viewBox="0 0 24 24" aria-hidden="true">${paths[name] 
 const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const moneyDigits = cents => formatMoney(cents).replace('¥', '');
 const colorClass = (member, index = 0) => ({'#c9683f':'amber','#50837a':'green','#6883a1':'blue','#a2789f':'purple'}[String(member.color).toLowerCase()] || ['green','purple','blue','amber'][index % 4]);
-const kind = expense => /酒|wine|drink/i.test(`${expense.title} ${expense.icon}`) ? 'drink' : /停车|car|parking/i.test(`${expense.title} ${expense.icon}`) ? 'parking' : /餐|food|dinner/i.test(`${expense.title} ${expense.icon}`) ? 'dinner' : 'receipt';
+const kind = expense => /酒|饮|茶|汁|可乐|咖啡|wine|drink/i.test(expense.title) ? 'drink' : /停车|车费|打车|car|parking/i.test(expense.title) ? 'parking' : /饭|粉|粥|面|汤/.test(expense.title) ? 'bowl' : /费|其他/.test(expense.title)?'receipt':'dinner';
 const expenseTitle = expense => expense?.title || '';
 const expensePaidCents = id => (state?.advances||[]).filter(item=>item.expenseId===id).reduce((sum,item)=>sum+item.amountCents,0);
 const avatarSource = member => typeof member?.avatarUrl === 'string' && /^\/media\/[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\.(png|jpg|webp)$/.test(member.avatarUrl) ? member.avatarUrl : '';
@@ -45,9 +50,10 @@ let authIdentity = '', auditLogs = [], auditLoading = false, auditError = '', au
 let editAccountId = null, accountSaving = false, accountEditGeneration = 0, accountListGeneration = 0;
 let syncError='',serverState=null, pendingRemote=null, recovery=null, syncRunning=false, lastSyncAt=null, quitting=false, resettingAccountId=null, editAdvanceId=null;
 const pendingWrites=new Set(),editedForms=new Set();
+const editorFields=CONTENT_TEXT_FIELDS.filter(field=>!['guestTitle','guestDescription','loginTitle','loginDescription'].includes(field.key));
 const adminTabs=['members','accounts','security','content','logs'];
 const canEditLedger=()=>canManageLedger()&&!quitting&&!recovery;
-const editableDialogs=['participants-dialog','member-dialog','expense-dialog','account-dialog','advance-dialog','reset-password-dialog','reset-bill-dialog'];
+const editableDialogs=['settle-dialog','participants-dialog','member-dialog','expense-dialog','account-dialog','advance-dialog','reset-password-dialog','reset-bill-dialog'];
 let releasesLoaded = false, releasesLoading = false, releaseLoadAttempt = 0;
 const isAdmin = () => user?.role === 'admin';
 const canManageLedger = () => ['admin','editor'].includes(user?.role);
@@ -90,9 +96,15 @@ function renderSync() {
   $('sync-time').textContent=syncError?syncError:lastSyncAt?`上次同步 ${new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(lastSyncAt)}`:'等待同步';
   $('sync-refresh').disabled=syncRunning;
   $('remote-update').hidden=!pendingRemote&&!recovery;
+  if((pendingRemote||recovery)&&$('settle-dialog').open){
+    clearCopy();$('copy-feedback').textContent='账单有更新，请关闭窗口后核对。';
+    $('cover-save').disabled=true;
+    $('settlement-plan').innerHTML='';
+  }
   $('remote-update-message').textContent=recovery?'草稿已保留，请处理与最新账单的差异。':'其他人更新了账单，当前编辑已保留。';
 }
 function acceptRemote(remote) {
+  if(gatheringKey(state)!==gatheringKey(remote))$('dish-search').value='';
   state=structuredClone(remote);serverState=structuredClone(remote);pendingRemote=null;recovery=null;lastSyncAt=new Date();
   renderExpenses();renderAdmin();renderSync();
 }
@@ -132,7 +144,7 @@ async function syncRemote(manual=false) {
 function showError(id, message) { $(id).textContent = message; $(id).hidden = !message; }
 function toast(message) { clearTimeout(toastTimer); $('toast').textContent = message; $('toast').hidden = false; toastTimer = setTimeout(() => { $('toast').hidden = true; },3500); }
 function saveStatus(message, status='') { $('save-status').textContent = message; $('save-status').dataset.status = status; }
-function openLogin() { showError('login-error',''); $('login-dialog').showModal(); }
+function openLogin() { switchView('ledger'); $('login-form').elements.username.focus(); }
 function renderAuth() {
   const identity = user ? `${user.id}:${user.username}:${user.role}` : '';
   if (identity !== authIdentity) { authIdentity = identity; accounts = []; accountListGeneration++; closeAccountEditor(); resetAuditLogs(); }
@@ -141,12 +153,15 @@ function renderAuth() {
   if(!canAccessAdminTab(adminTab))adminTab='members';
   renderAdminTabs();
   document.querySelectorAll('[data-admin-shortcut]').forEach(button=>{button.hidden=!canManageLedger();});
-  $('guest-banner').hidden = true;
+
   $('access-view').hidden=Boolean(user)||currentView==='releases';
   $('ledger-view').hidden=!user||currentView!=='ledger';
   $('balance-bar').hidden=!user||!state;
-  $('auth-button').innerHTML = `${icon(user ? 'people' : 'lock')}<span>${user ? `${esc(user.username)} · 退出` : '登录编辑'}</span>`;
-  $('expense-edit-hint').textContent = user?'金额和参与人修改后自动保存':'登录后可编辑';
+  $('auth-button').hidden=!user;
+  $('auth-button').innerHTML = user?`${icon('people')}<span>${esc(user.username)}</span>退出`:'登录';
+  $('auth-button').setAttribute('aria-label',user?`退出登录，当前账户 ${user.username}`:'登录');
+  $('expense-edit-hint').textContent = user?'点金额或人名可修改':'登录后可编辑';
+  $('admin-nav').hidden=!user;
   $('admin-nav').querySelector('.nav-lock').innerHTML = icon(canManageLedger() ? 'arrow' : 'lock');
   if (state) {renderAdmin();renderAdvances();}
   if (state) updateExpenseControls();
@@ -163,43 +178,79 @@ function renderSummary() {
   ledger = calculateLedger(state);
   const showPeople = state.expenses.length > 0;
   $('people-section').hidden = !showPeople;
+  $('expense-edit-hint').hidden=!showPeople||state.expenses.length>=6;
+  $('search-box').hidden=state.expenses.length<6;
+  $('add-expense').disabled=!canEditLedger();
+  $('add-expense').innerHTML=icon('plus')+(state.members.length?'记一笔':'添加成员');
   $('hero-total').textContent = moneyDigits(ledger.totalCents);
   $('hero-total').classList.toggle('is-large', moneyDigits(ledger.totalCents).length > 8);
   $('bar-total').textContent = formatMoney(ledger.totalCents);
   $('bar-allocated').textContent = formatMoney(ledger.allocatedCents);
+  for(const id of ['bar-total','bar-allocated'])$(id).classList.toggle('is-large',$(id).textContent.length>10);
   $('balance-result').classList.toggle('unbalanced', !ledger.balanced);
   $('balance-label').textContent = ledger.balanced ? '分账已核对' : '金额尚未配平';
   $('balance-difference').textContent = `差额 ${formatMoney(Math.abs(ledger.differenceCents))}`;
-  $('people-grid').innerHTML = !showPeople ? '' : ledger.people.length ? ledger.people.map((person,index) => `<article class="person-card color-${colorClass(person,index)}"><div class="person-top">${avatarMarkup(person)}</div><button class="person-name" data-person="${esc(person.id)}" aria-label="查看${esc(person.name)}的费用明细">${esc(person.name)}${icon('arrow')}</button><div class="person-amount-label">应付合计</div><div class="person-amount ${moneyDigits(person.totalCents).length>8?'is-large':''}"><span>¥</span>${moneyDigits(person.totalCents)}</div>${state.advances?.length?`<div class="person-net"><span>已垫付 ${formatMoney(person.paidCents||0)}</span><strong>${ledger.settlementReady?'':'暂算'}${(person.netCents||0)>0?'应收':'待付'} ${formatMoney(Math.abs(person.netCents??-person.totalCents))}</strong></div>`:''}</article>`).join('') : emptyCard('还没有聚餐成员','添加成员','members');
+  const memberNames=paymentNames(ledger.people);
+  $('people-grid').innerHTML = !showPeople ? '' : ledger.people.length ? ledger.people.map((person,index) => `<article class="person-card color-${colorClass(person,index)}"><div class="person-top">${avatarMarkup(person)}</div><button class="person-name" data-person="${esc(person.id)}" aria-label="查看${esc(memberNames.get(person.id))}的费用明细，应付合计 ${formatMoney(person.totalCents)}">${esc(memberNames.get(person.id))}${icon('arrow')}</button><div class="person-amount-label" title="应付合计">${person.items.filter(item=>item.participating).length} 笔分摊</div><div class="person-amount ${moneyDigits(person.totalCents).length>8?'is-large':''}"><span>¥</span>${moneyDigits(person.totalCents)}</div>${state.advances?.length?`<div class="person-net"><span>已垫付 ${formatMoney(person.paidCents||0)}</span><strong>${ledger.settlementReady?'':'暂算'}${(person.netCents||0)>0?'应收':'待付'} ${formatMoney(Math.abs(person.netCents??-person.totalCents))}</strong></div>`:''}</article>`).join('') : emptyCard('还没有聚餐成员','添加成员','members');
   ledger.expenses.forEach(expense => {
     const card = document.querySelector(`[data-expense="${CSS.escape(expense.id)}"]`);
     if (!card) return;
-    card.querySelector('.participants-count').textContent = `${expense.participantCount} 人分摊`;
-    const names=[...state.members].sort((a,b)=>a.order-b.order).filter(member=>expense.participantIds.includes(member.id)).map(member=>member.name);
-    card.querySelector('.participants-summary').textContent=names.length?names.join('、'):'尚未选择参与人';
+    card.querySelector('.participants-count').textContent = expense.participantCount===ledger.people.length?'全员':`${expense.participantCount} 人`;
+    const names=expense.allocations.map(item=>memberNames.get(item.memberId)).join('、')||'选择参与人';
+    card.querySelector('.participants-summary').textContent=names;
+    card.querySelector('[data-select-participants]').setAttribute('aria-label',`${expense.title}，修改参与人，当前为${names}`);
     const range = expense.remainderCents ? `${formatMoney(expense.baseCents)}–${formatMoney(expense.baseCents+1)}` : formatMoney(expense.baseCents);
     card.querySelector('.expense-allocation').innerHTML = `<span${expense.remainderCents ? ' class="has-remainder"' : ''}>${expense.remainderCents ? `含 ${expense.remainderCents} 分尾差` : '每人分摊'}</span><strong>${expense.participantCount ? range : '暂无分摊'}</strong>`;
     card.classList.toggle('is-pending', dirty.has(expense.id));
   });
+  filterDishes();
   renderAdvances();
   if (!showPeople && $('detail-dialog').open) { $('detail-dialog').close(); detailMemberId = null; }
   else if ($('detail-dialog').open && detailMemberId) renderDetail(detailMemberId);
 }
 function renderExpenses() {
-  $('expense-edit-hint').textContent=user?'金额和参与人修改后自动保存':'登录后可编辑';
+  $('expense-edit-hint').textContent=user?'点金额或人名可修改':'登录后可编辑';
   if($('participants-dialog').open)$('participants-dialog').close();
   invalidInputs.clear();
-  $('expense-grid').innerHTML = state.expenses.length ? state.expenses.map(expense => `<article class="expense-card" data-expense="${esc(expense.id)}" data-kind="${kind(expense)}"><div class="expense-top"><span class="expense-icon">${icon(kind(expense))}</span><h3 class="expense-title">${esc(expenseTitle(expense))}</h3><div class="expense-card-actions"><button type="button" class="admin-edit" data-edit-expense="${esc(expense.id)}" ${canManageLedger()?'':'hidden'}>编辑</button><button type="button" class="admin-delete" data-delete-expense="${esc(expense.id)}" ${isAdmin()?'':'hidden'}>删除</button></div></div><div class="expense-amount-group"><label class="field-caption" for="amount-${esc(expense.id)}">金额<span class="currency-hint">人民币 / 元</span></label><div class="amount-control"><span aria-hidden="true">¥</span><input class="amount-input" id="amount-${esc(expense.id)}" data-amount="${esc(expense.id)}" type="text" inputmode="decimal" value="${(expense.amountCents/100).toFixed(2)}" maxlength="12" aria-describedby="error-${esc(expense.id)}" autocomplete="off"></div><div class="field-error" id="error-${esc(expense.id)}" role="alert" hidden></div></div><div class="expense-participants-group"><div class="participants-caption"><span>参与分摊的人</span><span class="participants-count"></span></div><p class="participants-summary"></p><button type="button" class="button button-outline participant-picker-button" data-select-participants="${esc(expense.id)}">${icon('people')}<span>${canEditLedger()?'选择吃了这道菜的人':'查看参与人'}</span></button></div><div class="expense-allocation"></div></article>`).join('') : `<div class="empty-card"><span class="empty-card-icon">${icon('dinner')}</span><h3>还没有菜品或费用</h3><p>每道菜单独记一笔，只勾选参与分摊的人。</p><button class="button button-outline" type="button" data-add-expense>添加第一笔</button></div>`;
+  if(state.expenses.length<6)$('dish-search').value='';
+  $('expense-grid').innerHTML = state.expenses.length ? [...state.expenses].reverse().map(expense => {
+    const id=esc(expense.id), title=esc(expenseTitle(expense));
+    return `<article class="dish" data-expense="${id}" data-kind="${kind(expense)}">
+      <span class="dish-icon">${icon(kind(expense))}</span>
+      <h3>${title}</h3>
+      <button class="dish-edit" type="button" aria-label="编辑${title}" data-edit-expense="${id}">${icon('pencil')}</button>
+      <div class="dish-money">
+        <label class="amount-control"><span aria-hidden="true">¥</span>
+          <input class="amount-input${expense.amountCents>=10000000?' large':''}" aria-label="${title}金额（元）" id="amount-${id}" data-amount="${id}" type="text" inputmode="decimal" value="${(expense.amountCents/100).toFixed(2)}" maxlength="12" aria-describedby="error-${id}" autocomplete="off">
+        </label>
+      </div>
+      <button type="button" class="dish-picker" data-select-participants="${id}">${icon('people')}<span class="participants-count"></span><span class="participants-summary"></span>${icon('chevron')}</button>
+      <div class="expense-allocation"></div>
+      <div class="field-error" id="error-${id}" role="alert" hidden></div>
+    </article>`;
+  }).join('') : `<div class="empty-card"><span class="empty-card-icon">${icon(state.members.length?'dinner':'people')}</span>
+    <h3>${state.members.length?'准备记第一笔':'先添加一起吃饭的人'}</h3>
+    <p>${state.members.length?'点击「记一笔」，填入菜名和金额，勾选吃过的人。':'成员只需添加一次，下次聚餐还能继续用。'}</p></div>`;
   updateExpenseControls();renderSummary();
 }
+function filterDishes() {
+  const query=$('dish-search').value.trim().toLowerCase();
+  let matches=0;
+  document.querySelectorAll('[data-expense]').forEach(card=>{
+    const name=card.querySelector('h3').textContent, people=card.querySelector('.participants-summary').textContent;
+    card.hidden=!invalidInputs.has(card.dataset.expense)&&![name,people].some(value=>value.toLowerCase().includes(query));
+    if(!card.hidden)matches++;
+  });
+  $('search-empty').hidden=!query||Boolean(matches);
+}
+$('dish-search').addEventListener('input',filterDishes);
 function updateExpenseControls() {
+  $('settlement-section').disabled=!canEditLedger();
   document.querySelectorAll('[data-amount]').forEach(input=>{input.disabled=!canEditLedger();});
-  document.querySelectorAll('[data-select-participants] span').forEach(span=>{span.textContent=canEditLedger()?'选择吃了这道菜的人':'查看参与人';});
   document.querySelectorAll('[data-edit-expense]').forEach(button=>{button.hidden=!canManageLedger();button.disabled=!canEditLedger();});
-  document.querySelectorAll('[data-delete-expense]').forEach(button=>{button.hidden=!isAdmin();button.disabled=!canEditLedger();});
   $('add-expense').hidden=false;
   $('add-expense').disabled=Boolean(user)&&!canEditLedger();
-  $('reset-bill').hidden=!isAdmin();$('reset-bill').disabled=!canEditLedger()||!state?.expenses.length&&!state?.advances?.length;
+  $('reset-bill').hidden=!isAdmin()||!state?.expenses.length;$('reset-bill').disabled=!canEditLedger()||!state?.expenses.length&&!state?.advances?.length;
 }
 function fieldError(expenseId,message) {
   const input = document.querySelector(`[data-amount="${CSS.escape(expenseId)}"]`);
@@ -257,8 +308,9 @@ function renderDetail(memberId) {
   const person=ledger.people.find(item=>item.id===memberId);
   if(!person){$('detail-dialog').close();return;}
   detailMemberId=memberId;
+  const displayName=paymentNames(ledger.people).get(person.id);
   const items=person.items.filter(item=>item.participating);
-  $('detail-content').innerHTML=`${avatarMarkup(person,`detail-avatar color-${colorClass(person)}`)}<h2 id="detail-heading">${esc(person.name)}的费用明细</h2>${person.note?`<p class="dialog-description">${esc(person.note)}</p>`:''}<div class="detail-caption">应付合计 · 人民币</div><div class="detail-total ${moneyDigits(person.totalCents).length>8?'is-large':''}"><span>¥</span>${moneyDigits(person.totalCents)}</div><div class="detail-list">${items.length?items.map(item=>{
+  $('detail-content').innerHTML=`${avatarMarkup(person,`detail-avatar color-${colorClass(person)}`)}<h2 id="detail-heading">${esc(displayName)}的费用明细</h2>${person.note?`<p class="dialog-description">${esc(person.note)}</p>`:''}<div class="detail-caption">应付合计 · 人民币</div><div class="detail-total ${moneyDigits(person.totalCents).length>8?'is-large':''}"><span>¥</span>${moneyDigits(person.totalCents)}</div><div class="detail-list">${items.length?items.map(item=>{
     const expense=state.expenses.find(exp=>exp.id===item.expenseId);
     return `<div class="detail-row"><span class="expense-icon">${icon(kind(expense))}</span><div><div class="detail-row-title">${esc(expenseTitle(item))}${item.remainderExtra?'<span class="remainder-pill">尾差 +¥0.01</span>':''}</div><div class="detail-row-note">总额 ${formatMoney(expense.amountCents)} · ${item.participantCount} 人分摊${item.remainderExtra?`<br>基础份额 ${formatMoney(item.baseCents)} + 尾差 ¥0.01`:''}</div></div><strong class="detail-row-amount">${formatMoney(item.amountCents)}</strong></div>`;
   }).join(''):'<p class="detail-empty">没有参与任何菜品或费用</p>'}</div>${state.advances?.length?`<div class="detail-payment-summary"><div><span>已记录垫付</span><strong>${formatMoney(person.paidCents||0)}</strong></div><div><span>${ledger.settlementReady?'':'暂算'}${(person.netCents||0)>0?'应收':'待付'}</span><strong>${formatMoney(Math.abs(person.netCents??-person.totalCents))}</strong></div>${!ledger.settlementReady?'<p>垫付尚未录全，净额暂供参考。</p>':''}</div>`:''}`;
@@ -286,6 +338,7 @@ function switchView(view) {
     if(view===key)$(`${key}-nav`).setAttribute('aria-current','page');else $(`${key}-nav`).removeAttribute('aria-current');
   });
   $('access-view').hidden=Boolean(user)||view==='releases';
+  if(!user&&view==='releases')$('login-form').reset();
   $('balance-bar').hidden=!user||!state;
   renderBreadcrumb();if(view==='releases')loadReleases();window.scrollTo({top:0,behavior:'instant'});
 }
@@ -329,14 +382,15 @@ async function openReleases() {
 function renderAdmin() {
   if(!state)return;
   ['member-form'].forEach(id=>$(id).querySelectorAll('input,select,button').forEach(el=>el.disabled=!canEditLedger()));
-  $('admin-members').innerHTML = state.members.length?[...state.members].sort((a,b)=>a.order-b.order).map((member,index) => `<div class="admin-row">${avatarMarkup(member,`admin-member-avatar color-${colorClass(member,index)}`)}<div class="admin-row-info"><strong>${esc(member.name)}</strong><p>${member.note?`${esc(member.note)} · `:''}尾差顺序 ${index+1}</p></div><div class="admin-row-actions"><button class="admin-edit" ${canEditLedger()?'':'disabled'} data-edit-member="${esc(member.id)}">编辑</button>${isAdmin()?`<button class="admin-delete" ${canEditLedger()?'':'disabled'} data-delete-member="${esc(member.id)}">删除</button>`:''}</div></div>`).join(''):'<p class="admin-empty">尚未添加成员，请在下方填写成员姓名。</p>';
+  $('return-bill').hidden=!state.members.length;
+  $('admin-members').innerHTML = state.members.length?[...state.members].sort((a,b)=>a.order-b.order).map((member,index) => `<div class="admin-row">${avatarMarkup(member,`admin-member-avatar color-${colorClass(member,index)}`)}<div class="admin-row-info"><strong>${esc(member.name)}</strong><p>${member.note?`${esc(member.note)} · `:''}尾差顺序 ${index+1}</p></div><div class="admin-row-actions"><button class="admin-edit" ${canEditLedger()?'':'disabled'} data-edit-member="${esc(member.id)}">编辑</button>${isAdmin()?`<button class="admin-delete" ${canEditLedger()?'':'disabled'} data-delete-member="${esc(member.id)}">删除</button>`:''}</div></div>`).join(''):'<p class="admin-empty">尚未添加成员，请在上方填写成员姓名。</p>';
   $('admin-accounts').innerHTML = isAdmin() ? accounts.map(account => `<div class="admin-row"><div class="avatar admin-member-avatar">${icon('people')}</div><div class="admin-row-info"><strong>${esc(account.username)}</strong><p>${account.id===user?.id?'当前登录账户':'由管理员分配'}</p></div><span class="admin-role">${account.role==='admin'?'管理员':'编辑者'}</span><div class="admin-row-actions"><button class="admin-edit" data-edit-account="${esc(account.id)}">编辑</button><button class="admin-edit" data-reset-password="${esc(account.id)}">重设密码</button><button class="admin-delete" data-delete-account="${esc(account.id)}" ${account.id===user?.id?'disabled':''}>删除</button></div></div>`).join('') : '';
 }
 async function adminAction(action,form=null) {
   showError('admin-error','');
   const button = form?.querySelector('[type="submit"]');
   if (button) button.disabled=true;
-  try { await flushSaves(); if(invalidInputs.size)throw new Error('请先修正金额，或放弃修改。');await action();serverState=structuredClone(state); renderExpenses(); renderAdmin(); toast('管理设置已保存'); if(form){form.reset();editedForms.delete(form.id);} }
+  try { await flushSaves(); if(invalidInputs.size)throw new Error('请先修正金额，或放弃修改。');await action();serverState=structuredClone(state); renderExpenses(); renderAdmin(); toast('管理设置已保存'); if(form){form.reset();editedForms.delete(form.id);if(form.id==='member-form'){form.elements.name.focus();toast('成员已添加，可继续输入或返回记账');}} }
   catch(error) { showError(currentView==='admin'?'admin-error':'global-error',error.message); if(error.status===409 && error.data.state) receiveConflict(error.data.state); }
   finally { if(button) button.disabled=false; }
 }
@@ -387,9 +441,10 @@ function updateContentStatus() {
   document.querySelectorAll('[data-reset-image],[data-remove-image]').forEach(button=>{button.disabled=contentSaving||!canSave;});
 }
 function renderContentEditor() {
-  const groups=[...new Set(CONTENT_TEXT_FIELDS.map(field=>field.group))];
+  // Old guest/login copy remains stored for compatibility. It cannot be shown before authentication.
+  const groups=[...new Set(editorFields.map(field=>field.group))];
   const previousOpen=[...$('content-text-fields').querySelectorAll('details[open]')].map(element=>element.dataset.group);
-  $('content-text-fields').innerHTML=groups.map((group,index)=>`<section class="content-editor-card"><details data-group="${esc(group)}" ${previousOpen.length?previousOpen.includes(group)?'open':'':index<2?'open':''}><summary><span>${String(index+1).padStart(2,'0')} · ${esc(group)}</span></summary><div class="content-fields-grid">${CONTENT_TEXT_FIELDS.filter(field=>field.group===group).map(field=>`<label class="content-field ${field.multiline||field.maxLength>100?'content-field-wide':''}"><span class="content-field-caption"><span>${esc(field.label)}</span><small id="count-${esc(field.key)}">${contentDraft.texts[field.key].length}/${field.maxLength}</small></span>${field.multiline?`<textarea data-content-field="${esc(field.key)}" name="${esc(field.key)}" maxlength="${field.maxLength}" required rows="3" aria-describedby="count-${esc(field.key)}">${esc(contentDraft.texts[field.key])}</textarea>`:`<input data-content-field="${esc(field.key)}" name="${esc(field.key)}" maxlength="${field.maxLength}" value="${esc(contentDraft.texts[field.key])}" required aria-describedby="count-${esc(field.key)}">`}</label>`).join('')}</div></details></section>`).join('');
+  $('content-text-fields').innerHTML=groups.map((group,index)=>`<section class="content-editor-card"><details data-group="${esc(group)}" ${previousOpen.length?previousOpen.includes(group)?'open':'':index<2?'open':''}><summary><span>${String(index+1).padStart(2,'0')} · ${esc(group)}</span></summary><div class="content-fields-grid">${editorFields.filter(field=>field.group===group).map(field=>`<label class="content-field ${field.multiline||field.maxLength>100?'content-field-wide':''}"><span class="content-field-caption"><span>${esc(field.label)}</span><small id="count-${esc(field.key)}">${contentDraft.texts[field.key].length}/${field.maxLength}</small></span>${field.multiline?`<textarea data-content-field="${esc(field.key)}" name="${esc(field.key)}" maxlength="${field.maxLength}" required rows="3" aria-describedby="count-${esc(field.key)}">${esc(contentDraft.texts[field.key])}</textarea>`:`<input data-content-field="${esc(field.key)}" name="${esc(field.key)}" maxlength="${field.maxLength}" value="${esc(contentDraft.texts[field.key])}" required aria-describedby="count-${esc(field.key)}">`}</label>`).join('')}</div></details></section>`).join('');
   $('content-image-fields').innerHTML=['sidebar','brand'].map(key=>{
     const image=contentDraft.images[key];
     return `<div class="content-image-editor"><div class="content-image-heading"><strong>${key==='sidebar'?'侧栏插画':'品牌标志'}</strong><small>${key==='sidebar'?'左下角 · 正方形画框':'可选 · 替换左上角图标'}</small></div><div class="content-image-row"><div class="content-image-thumbnail"><img id="thumbnail-${key}" alt="${esc(image.alt)}" ${image.src?`src="${esc(image.src)}"`:'hidden'}><span id="empty-${key}" class="content-image-empty" aria-hidden="true" ${image.src?'hidden':''}>✳</span></div><div class="content-image-tools"><label class="button button-outline content-upload-label"><span id="upload-label-${key}">选择图片</span><input id="upload-${key}" data-upload-image="${key}" type="file" accept="image/png,image/jpeg,image/webp" aria-label="上传${key==='sidebar'?'侧栏插画':'品牌标志'}"></label><button class="button button-outline" type="button" data-reset-image="${key}">恢复默认</button>${key==='brand'?'<button class="button button-outline" type="button" data-remove-image="brand">移除标志</button>':''}<p id="upload-hint-${key}" class="content-upload-hint">${key==='sidebar'?'建议使用接近正方形的图片。完整显示可保留画面。':'未上传时显示原有品牌图标。'}<br>选图后仍需点击「保存页面」。</p></div></div><div class="content-image-controls"><label>显示方式<select data-image-setting="fit" data-image-key="${key}"><option value="contain" ${image.fit==='contain'?'selected':''}>完整显示原图</option><option value="cover" ${image.fit==='cover'?'selected':''}>填满画框（可能裁切）</option></select></label><label>图片对齐<select data-image-setting="position" data-image-key="${key}"><option value="center" ${image.position==='center'?'selected':''}>居中</option><option value="top" ${image.position==='top'?'selected':''}>顶部</option><option value="bottom" ${image.position==='bottom'?'selected':''}>底部</option></select></label><label class="content-image-alt">图片替代文字<input data-image-setting="alt" data-image-key="${key}" maxlength="120" value="${esc(image.alt)}" placeholder="向无法看到图片的人描述画面"></label></div></div>`;
@@ -498,7 +553,7 @@ async function reloadContent() {
 async function saveContent(confirmedVersion=null) {
   if(contentSaving||contentUploads.size||!contentLoaded||user?.role!=='admin')return;
   if(contentConflict&&confirmedVersion===null){toast('请先选择如何处理最新版本和当前草稿。');return;}
-  for(const field of CONTENT_TEXT_FIELDS) {
+  for(const field of editorFields) {
     const input=$('content-form').querySelector(`[data-content-field="${field.key}"]`);
     input.setCustomValidity(input.value.trim()?'':'请填写内容，不能只输入空格。');
   }
@@ -603,41 +658,48 @@ function normalizeColor(value) { return {green:'#50837A',purple:'#A2789F',amber:
 $('expense-grid').addEventListener('input',event => {
   const input=event.target.closest('[data-amount]'); if(!input||!canEditLedger()) return;
   const expense=state.expenses.find(item=>item.id===input.dataset.amount);
+  input.classList.toggle('large',input.value.length>8);
   try {
     const amount=parseAmount(input.value);
     if(amount<expensePaidCents(expense.id))throw new Error(`金额不能低于已记录垫付 ${formatMoney(expensePaidCents(expense.id))}。请先调整垫付记录。`);
     if(amount>0&&!expense.participantIds.length)throw new Error('请先点击「选择参与人」并确认至少一位参与人，再填写金额。');
     fieldError(expense.id,'');
     if(amount!==expense.amountCents){expense.amountCents=amount;markDirty(expense);}
+    else if(dirty.has(expense.id))markDirty(expense);
     else if(!dirty.size&&!savingPromise&&!invalidInputs.size)saveStatus('全部修改已保存');
   }
   catch(error) { fieldError(expense.id,`${error.message} 总计沿用上一次有效金额。`); saveStatus('请检查金额输入','error'); }
 });
 $('expense-grid').addEventListener('focusout',event => {
-  const input=event.target.closest('[data-amount]'); if(!input||invalidInputs.has(input.dataset.amount)) return;
-  const expense=state.expenses.find(item=>item.id===input.dataset.amount); input.value=(expense.amountCents/100).toFixed(2);
+  const input=event.target.closest('[data-amount]'); if(!input||!state||invalidInputs.has(input.dataset.amount)) return;
+  const expense=state.expenses.find(item=>item.id===input.dataset.amount); if(!expense)return; input.value=(expense.amountCents/100).toFixed(2);input.classList.toggle('large',input.value.length>8);
 });
 function updateParticipantDraft() {
   const expense=state.expenses.find(item=>item.id===participantExpenseId);
   if(!expense)return;
+  let cents=expense.amountCents;
+  try{cents=parseAmount(document.querySelector(`[data-amount="${CSS.escape(expense.id)}"]`).value);}catch{}
+  previewAllocation('picker-preview',cents,participantDraft);
   $('participants-selected-count').textContent=`已选 ${participantDraft.size} 人`;
   showError('participants-error','');
-  const selected=[...state.members].sort((a,b)=>a.order-b.order).filter(member=>participantDraft.has(member.id));
-  const remainder=selected.length?expense.amountCents%selected.length:0;
-  $('participants-remainder').textContent=remainder?`本笔尾差 ${remainder} 分，由${selected.slice(0,remainder).map(member=>member.name).join('、')}各多分摊 ¥0.01。`:'';
+  const selected=ledger.people.filter(member=>participantDraft.has(member.id));
+  const labels=paymentNames(ledger.people);
+  const remainder=selected.length?cents%selected.length:0;
+  $('participants-remainder').textContent=remainder?`本笔尾差 ${remainder} 分，由${selected.slice(0,remainder).map(member=>labels.get(member.id)).join('、')}各多分摊 ¥0.01。`:'';
 }
 function openParticipants(expenseId) {
   const expense=state.expenses.find(item=>item.id===expenseId);if(!expense)return;
   participantExpenseId=expenseId;participantDraft=new Set(expense.participantIds);
   $('participants-heading').textContent=`${expense.title} · ${canEditLedger()?'选择参与分摊的人':'参与人'}`;
-  const members=[...state.members].sort((a,b)=>a.order-b.order);
-  $('participants-list').innerHTML=members.length?members.map((member,index)=>`<label class="participant-option"><input type="checkbox" data-picker-member="${esc(member.id)}" ${participantDraft.has(member.id)?'checked':''} ${canEditLedger()?'':'disabled'}><span class="checkbox-box">${icon('check')}</span>${avatarMarkup(member,`picker-avatar color-${colorClass(member,index)}`)}<span class="participant-option-name">${esc(member.name)}</span></label>`).join(''):'<p class="admin-empty">还没有成员，请先在管理后台添加。</p>';
+  const members=(ledger||calculateLedger(state)).people;
+  const labels=paymentNames(members);
+  $('participants-list').innerHTML=members.length?members.map((member,index)=>`<label class="participant-option"><input type="checkbox" data-picker-member="${esc(member.id)}" ${participantDraft.has(member.id)?'checked':''} ${canEditLedger()?'':'disabled'}><span class="checkbox-box">${icon('check')}</span>${avatarMarkup(member,`picker-avatar color-${colorClass(member,index)}`)}<span class="participant-option-name">${esc(labels.get(member.id))}</span></label>`).join(''):'<p class="admin-empty">还没有成员，请先在管理后台添加。</p>';
   $('participants-all').disabled=!canEditLedger()||!members.length;
   $('participants-clear').disabled=!canEditLedger()||!members.length;
   $('participants-confirm').hidden=!canEditLedger();
   updateParticipantDraft();$('participants-dialog').showModal();
 }
-$('expense-grid').addEventListener('click',event=>{const picker=event.target.closest('[data-select-participants]'),edit=event.target.closest('[data-edit-expense]'),remove=event.target.closest('[data-delete-expense]');if(picker)openParticipants(picker.dataset.selectParticipants);if(edit)openExpenseEditor(edit.dataset.editExpense);if(remove)deleteExpense(remove.dataset.deleteExpense);});
+$('expense-grid').addEventListener('click',event=>{const picker=event.target.closest('[data-select-participants]'),edit=event.target.closest('[data-edit-expense]');if(picker)openParticipants(picker.dataset.selectParticipants);if(edit)openExpenseEditor(edit.dataset.editExpense);});
 $('participants-list').addEventListener('change',event=>{const input=event.target.closest('[data-picker-member]');if(!input||!canEditLedger())return;if(input.checked)participantDraft.add(input.dataset.pickerMember);else participantDraft.delete(input.dataset.pickerMember);updateParticipantDraft();});
 function setAllParticipants(selected) {
   if(!canEditLedger())return;
@@ -664,8 +726,8 @@ $('participants-dialog').addEventListener('close',()=>{participantExpenseId=null
 
 $('people-grid').addEventListener('click',event => { const button=event.target.closest('[data-person]'); if(button){renderDetail(button.dataset.person);$('detail-dialog').showModal();} });
 document.querySelectorAll('[data-close-dialog]').forEach(button=>button.addEventListener('click',()=>$(button.dataset.closeDialog).close()));
-document.querySelectorAll('dialog').forEach(dialog=>dialog.addEventListener('click',event=>{ if(event.target===dialog){const rect=dialog.getBoundingClientRect();if(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom)dialog.close();} }));
-$('banner-login').addEventListener('click',openLogin);
+document.querySelectorAll('dialog').forEach(dialog=>dialog.addEventListener('click',event=>{ if(event.target===dialog){if(dialog.id==='expense-dialog'&&editedForms.has('expense-edit-form'))return;const rect=dialog.getBoundingClientRect();if(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom)dialog.close();} }));
+
 async function logout(discard=false) {
   if(!user){openLogin();return;}
   if(!discard&&(localPending()||$('participants-dialog').open)){showError('logout-error','');$('logout-dialog').showModal();return;}
@@ -693,10 +755,10 @@ $('login-form').addEventListener('submit',async event=> {
     const values=Object.fromEntries(new FormData(form));
     const result=await api('/api/login',{method:'POST',body:values});
     authGeneration++;user=result.user;csrfToken=result.csrfToken;
-    await loadPrivateData();$('login-dialog').close();form.reset();
+    await loadPrivateData();form.reset();showError('access-error','');
     toast(`欢迎回来，${user.username}`);saveStatus('全部修改已保存');
   }
-  catch(error){if($('login-dialog').open)showError('login-error',error.message);else showError('global-error',error.message);}
+  catch(error){if(user)sealPrivateView();showError('login-error',error.message);}
   finally{button.disabled=false;}
 });
 $('global-error').addEventListener('click',event=> {if(event.target.id==='retry-save'){if(!user)openLogin();else if(recovery)openDraftRecovery();else flushSaves().catch(()=>{});}});
@@ -724,13 +786,43 @@ async function openAdmin(tab=null,openAddForm=false) {
   catch(error){showError('global-error',error.message);}
 }
 $('admin-nav').addEventListener('click',()=>openAdmin());
-document.addEventListener('click',event=>{const add=event.target.closest('[data-add-expense]');if(add){openExpenseEditor();return;}const button=event.target.closest('[data-open-admin-tab],[data-open-admin]');if(button)openAdmin(button.dataset.openAdminTab||null,button.hasAttribute('data-open-add-form'));});
+document.addEventListener('click',event=>{const button=event.target.closest('[data-open-admin-tab],[data-open-admin]');if(button)openAdmin(button.dataset.openAdminTab||null,button.hasAttribute('data-open-add-form'));});
+$('return-bill').addEventListener('click',()=>switchView('ledger'));
 $('member-form').addEventListener('submit',event=>{event.preventDefault();if(!canEditLedger())return;const form=event.currentTarget;const values=Object.fromEntries(new FormData(form));values.color=normalizeColor(values.color);adminAction(async()=>{state=await api('/api/admin/members',{method:'POST',body:{...values,version:state.version}});},form);});
 $('account-form').addEventListener('submit',event=>{event.preventDefault();if(!isAdmin())return;const form=event.currentTarget,identity=authIdentity;const values=Object.fromEntries(new FormData(form));adminAction(async()=>{const result=await api('/api/admin/accounts',{method:'POST',body:values});if(identity===authIdentity&&isAdmin()){accountListGeneration++;accounts=result.accounts;}},form);});
-function renderExpenseParticipantChoices() {
-  const members=[...state.members].sort((a,b)=>a.order-b.order);
-  $('expense-participant-list').innerHTML=members.map((member,index)=>`<label class="participant-option"><input type="checkbox" data-expense-member="${esc(member.id)}" ${expenseEditorDraft.has(member.id)?'checked':''}><span class="checkbox-box">${icon('check')}</span>${avatarMarkup(member,`picker-avatar color-${colorClass(member,index)}`)}<span class="participant-option-name">${esc(member.name)}</span></label>`).join('');
+function previewAllocation(target,cents,ids) {
+  const people=(ledger||calculateLedger(state)).people;
+  const selected=people.filter(item=>ids.has(item.id));
+  const labels=paymentNames(people);
+  const count=selected.length;
+  let text='勾选参与人后预览每人金额';
+  if(count){
+    const extra=cents%count, base=Math.floor(cents/count);
+    text=extra?`${selected.slice(0,extra).map(item=>labels.get(item.id)).join('、')}${extra>1?' 各':''} ${formatMoney(base+1)}，其余每人 ${formatMoney(base)}。尾差按成员顺序分配。`:`${count} 人分摊，每人 ${formatMoney(base)}`;
+  }
+  $(target).textContent=text;
+}
+function previewExpense(){
   $('expense-participant-count').textContent=`已选 ${expenseEditorDraft.size} 人`;
+  const input=$('expense-edit-form').elements.amount.value;
+  let cents;
+  try{cents=parseAmount(input);}catch(error){
+    $('expense-preview').textContent=input?error.message:'填写金额后预览每人分摊';
+    return;
+  }
+  previewAllocation('expense-preview',cents,expenseEditorDraft);
+}
+$('expense-edit-form').elements.amount.addEventListener('input',previewExpense);
+$('expense-previous').addEventListener('click',()=>{
+  if(!canEditLedger()||expenseEditorSaving||editExpenseId||!state.expenses.length)return;
+  expenseEditorDraft=new Set(state.expenses.at(-1).participantIds);
+  editedForms.add('expense-edit-form');renderExpenseParticipantChoices();
+});
+function renderExpenseParticipantChoices() {
+  const members=(ledger||calculateLedger(state)).people;
+  const labels=paymentNames(members);
+  $('expense-participant-list').innerHTML=members.map((member,index)=>`<label class="participant-option"><input type="checkbox" data-expense-member="${esc(member.id)}" ${expenseEditorDraft.has(member.id)?'checked':''}><span class="checkbox-box">${icon('check')}</span>${avatarMarkup(member,`picker-avatar color-${colorClass(member,index)}`)}<span class="participant-option-name">${esc(labels.get(member.id))}</span></label>`).join('');
+  previewExpense();
 }
 async function openExpenseEditor(id=null) {
   if(!user){openLogin();return;}if(!canEditLedger()||expenseEditorSaving)return;
@@ -744,8 +836,11 @@ async function openExpenseEditor(id=null) {
     expenseEditorDraft=new Set(expense?expense.participantIds:state.members.map(member=>member.id));
     const form=$('expense-edit-form');form.reset();editedForms.delete(form.id);
     form.elements.title.value=expense?.title||'';form.elements.amount.value=expense?(expense.amountCents/100).toFixed(2):'';
-    $('expense-edit-heading').textContent=expense?'编辑菜品 / 费用':'添加菜品 / 费用';
-    $('expense-edit-save').textContent=expense?'保存修改':'添加到本次账单';$('expense-edit-save').disabled=false;
+    $('expense-edit-heading').textContent=expense?'编辑费用':'记一笔';
+    $('expense-previous').hidden=Boolean(expense)||!state.expenses.length;
+    $('expense-next').hidden=Boolean(expense);
+    $('remove-dish').hidden=!expense||!isAdmin();
+    $('expense-edit-save').textContent=expense?'保存修改':'保存';$('expense-edit-save').disabled=false;
     showError('expense-edit-error','');renderExpenseParticipantChoices();$('expense-dialog').showModal();form.elements.title.focus();
   }catch(error){toast(error.message);}
 }
@@ -753,10 +848,10 @@ function setExpenseEditorParticipants(selected) {
   if(!canEditLedger()||expenseEditorSaving)return;
   expenseEditorDraft=new Set(selected?state.members.map(member=>member.id):[]);editedForms.add('expense-edit-form');renderExpenseParticipantChoices();
 }
-async function saveExpenseEditor() {
+async function saveExpenseEditor(another=false) {
   if(!canEditLedger()||expenseEditorSaving||!$('expense-dialog').open)return;
   const form=$('expense-edit-form'),expenseId=editExpenseId,billKey=expenseEditorBillKey;
-  showError('expense-edit-error','');expenseEditorSaving=true;$('expense-edit-save').disabled=true;
+  showError('expense-edit-error','');expenseEditorSaving=true;$('expense-edit-save').disabled=true;$('expense-next').disabled=true;$('remove-dish').disabled=true;
   try {
     const title=form.elements.title.value.trim(),amountCents=parseAmount(form.elements.amount.value);
     if(!title)throw new Error('请填写菜品或费用名称。');
@@ -766,17 +861,32 @@ async function saveExpenseEditor() {
     await flushSaves();if(invalidInputs.size)throw new Error('请先修正账单中标红的金额。');
     if(!canEditLedger())throw new Error('账单有更新，当前输入已保留。请关闭窗口处理最新账单后重试。');
     if(billKey!==gatheringKey(state))throw new Error('本次账单已被清空，请关闭窗口后重新添加。当前输入仍保留。');
+    $('expense-dialog').inert=true;
     const remote=await api(`/api/admin/expenses${expenseId?`/${encodeURIComponent(expenseId)}`:''}`,{method:expenseId?'PATCH':'POST',body:{version:state.version,title,amountCents,participantIds}});
-    $('expense-dialog').close();acceptRemote(remote);saveStatus('全部修改已保存');toast(expenseId?'菜品或费用已更新':'已添加到本次账单');
+    $('expense-dialog').inert=false;
+    if(!expenseId)$('dish-search').value='';
+    acceptRemote(remote);saveStatus('全部修改已保存');
+    if(another&&!expenseId&&$('expense-dialog').open){
+      form.reset();editedForms.delete(form.id);
+      expenseEditorDraft=new Set(state.members.map(member=>member.id));
+      $('expense-previous').hidden=false;
+      renderExpenseParticipantChoices();
+      $('expense-preview').textContent=`已保存「${title}」。下一笔默认全员参与。`;
+      form.elements.title.focus();
+    }else{
+      $('expense-dialog').close();toast(expenseId?'费用已更新':'已添加到本次账单');
+    }
   }catch(error){
     if(error.status===409&&error.data.state)receiveConflict(error.data.state);
     showError('expense-edit-error',error.status===409?'账单已更新，当前输入已保留。请关闭窗口，核对最新账单后再添加或编辑。':error.message);
-  }finally{expenseEditorSaving=false;$('expense-edit-save').disabled=false;}
+  }finally{$('expense-dialog').inert=false;expenseEditorSaving=false;$('expense-edit-save').disabled=false;$('expense-next').disabled=false;$('remove-dish').disabled=false;}
 }
 async function deleteExpense(id) {
   if(!isAdmin()||!canEditLedger())return;
   const expense=state.expenses.find(item=>item.id===id);if(!expense)return;
+  if(expensePaidCents(id)){showError('expense-edit-error','请先在「去结算」中删除这笔费用的垫付记录。');return;}
   if(!confirm(`删除「${expense.title}」？所有人的应付金额将重新计算。`))return;
+  $('expense-dialog').close();
   await adminAction(async()=>{state=await api(`/api/admin/expenses/${encodeURIComponent(id)}`,{method:'DELETE',body:{version:state.version}});});
 }
 async function openResetBill() {
@@ -801,15 +911,17 @@ async function confirmResetBill() {
   }catch(error){if(error.status===409&&error.data.state)receiveConflict(error.data.state);showError('reset-bill-error',error.status===409?'账单已更新，请取消后核对再清空。':error.message);}
   finally{resetBillSaving=false;$('reset-bill-confirm').disabled=false;}
 }
-$('add-expense').addEventListener('click',()=>openExpenseEditor());
+$('add-expense').addEventListener('click',()=>state&&!state.members.length?openAdmin('members',true):openExpenseEditor());
+$('remove-dish').addEventListener('click',()=>{if(editExpenseId&&!expenseEditorSaving)deleteExpense(editExpenseId);});
 $('expense-select-all').addEventListener('click',()=>setExpenseEditorParticipants(true));
 $('expense-select-none').addEventListener('click',()=>setExpenseEditorParticipants(false));
 $('expense-participant-list').addEventListener('change',event=>{
   const input=event.target.closest('[data-expense-member]');if(!input||!canEditLedger()||expenseEditorSaving)return;
   if(input.checked)expenseEditorDraft.add(input.dataset.expenseMember);else expenseEditorDraft.delete(input.dataset.expenseMember);
-  editedForms.add('expense-edit-form');$('expense-participant-count').textContent=`已选 ${expenseEditorDraft.size} 人`;
+  editedForms.add('expense-edit-form');previewExpense();
 });
-$('expense-edit-form').addEventListener('submit',event=>{event.preventDefault();saveExpenseEditor();});
+$('expense-edit-form').addEventListener('submit',event=>{event.preventDefault();saveExpenseEditor(event.submitter?.id==='expense-next');});
+$('expense-dialog').addEventListener('cancel',event=>{if(expenseEditorSaving)event.preventDefault();});
 $('expense-dialog').addEventListener('close',()=>{editedForms.delete('expense-edit-form');editExpenseId=null;expenseEditorBillKey=null;expenseEditorDraft.clear();$('expense-edit-form').reset();});
 $('reset-bill').addEventListener('click',openResetBill);$('reset-bill-confirm').addEventListener('click',confirmResetBill);
 $('reset-bill-dialog').addEventListener('close',()=>{resetBillVersion=null;resetBillKey=null;});
@@ -921,33 +1033,149 @@ $('admin-accounts').addEventListener('click',event=>{
   if(edit){const account=accounts.find(item=>item.id===edit.dataset.editAccount);if(account)openAccountEditor(account);}
   if(remove){const account=accounts.find(item=>item.id===remove.dataset.deleteAccount),identity=authIdentity;if(account&&confirm(`删除登录账户「${account.username}」？该账户将立即无法继续编辑。`))adminAction(async()=>{const result=await api(`/api/admin/accounts/${encodeURIComponent(account.id)}`,{method:'DELETE',body:{}});if(identity===authIdentity&&isAdmin()){accountListGeneration++;accounts=result.accounts;}});}
 });
+function clearCopy(){
+  $('copy-feedback').textContent='';
+  $('copy-fallback').value='';
+  $('copy-fallback').hidden=true;
+}
+function paymentNames(people){
+  const cleanName=name=>name.replace(/[\u0000-\u001f\u007f\u2028-\u202e\u2066-\u2069]/g,' ').trim();
+  const labels=people.map(person=>cleanName(person.name));
+  return new Map(people.map((person,index)=>{
+    const name=labels[index];
+    const label=labels.indexOf(name)===labels.lastIndexOf(name)?name:`${name}（成员 ${index+1}）`;
+    return [person.id,label];
+  }));
+}
+function billText(){
+  const names=paymentNames(ledger.people);
+  const lines=[`${content.texts.gatheringName} · 合计 ${formatMoney(ledger.totalCents)}`,'','各自应付'];
+  for(const p of ledger.people){
+    if(!p.items.some(item=>item.participating)&&!p.paidCents)continue;
+    lines.push(`${names.get(p.id)}  ${formatMoney(p.totalCents)}${p.paidCents?'（已垫付 '+formatMoney(p.paidCents)+'）':''}`);
+  }
+  if(ledger.settlementReady){
+    lines.push('',ledger.settlements.length?'建议转账':'已抵清，无需转账');
+    for(const t of ledger.settlements){
+      lines.push(`${names.get(t.fromMemberId)} → ${names.get(t.toMemberId)}  ${formatMoney(t.amountCents)}`);
+    }
+  }else if(ledger.totalCents){
+    lines.push('','垫付尚未记全，以上为各人分摊金额。');
+  }
+  return lines.join('\n');
+}
+function ensureCurrentBill(){
+  if(!user||!ledger||!ledger.balanced||!canEditLedger()||pendingRemote||dirty.size||invalidInputs.size||savingPromise)
+    throw new Error('账单有变动，请关闭窗口，核对最新账单后再结算。');
+}
+$('settlement-section').addEventListener('click',async()=>{
+  try{
+    if(invalidInputs.size)throw new Error('请先修正标红的金额。');
+    await flushSaves();ensureCurrentBill();
+    const generation=authGeneration;
+    const latest=await api('/api/state');
+    if(generation!==authGeneration||currentView!=='ledger'||modalEditing()||!state?.expenses.length)return;
+    ensureCurrentBill();
+    if(latest.version<state.version){toast('账单正在更新，请重新确认。');return;}
+    if(latest.version>state.version){
+      acceptRemote(latest);toast('其他人更新了账单，请核对金额后再结算。');return;
+    }
+    $('record-details').open=false;
+    $('settle-dialog').showModal();renderAdvances();
+  }catch(error){toast(error.message);}
+});
+$('settle-dialog').addEventListener('cancel',event=>{if(coverSaving)event.preventDefault();});
+$('settle-dialog').addEventListener('close',()=>{
+  clearCopy();showError('cover-error','');
+  $('cover-payer').innerHTML='';
+  for(const id of ['settlement-summary','settlement-plan','advance-list'])$(id).innerHTML='';
+});
+$('copy-bill').addEventListener('click',async()=>{
+  clearCopy();
+  try{ensureCurrentBill();}catch(error){$('copy-feedback').textContent=error.message;return;}
+  const text=billText(), generation=authGeneration, version=state.version;
+  try{
+    await navigator.clipboard.writeText(text);
+    if(generation===authGeneration&&version===state?.version&&!pendingRemote)$('copy-feedback').textContent='已复制，可粘贴到群聊。';
+  }catch{
+    if(generation!==authGeneration||version!==state?.version||pendingRemote||!$('settle-dialog').open)return;
+    $('copy-feedback').textContent='请手动复制下方文字。';
+    $('copy-fallback').hidden=false;$('copy-fallback').value=text;$('copy-fallback').select();
+  }
+});
+let coverSaving=false;
+$('cover-form').addEventListener('submit',async event=>{
+  event.preventDefault();if(coverSaving||!$('settle-dialog').open)return;
+  const memberId=$('cover-payer').value;
+  if(!memberId||!ledger?.unrecordedCents)return;
+  try{
+    ensureCurrentBill();
+    const version=state.version;
+    coverSaving=true;$('settle-dialog').inert=true;$('cover-save').disabled=true;$('cover-payer').disabled=true;
+    $('add-advance').disabled=true;$('copy-bill').disabled=true;$('record-details').inert=true;
+    showError('cover-error','');
+    const remote=await api('/api/admin/bill/cover',{method:'POST',body:{version,memberId}});
+    acceptRemote(remote);
+    $('settle-dialog').scrollTop=0;
+  }catch(error){
+    if(error.status===409&&error.data.state)receiveConflict(error.data.state);
+    if(user)showError('cover-error',error.message);
+  }finally{
+    coverSaving=false;$('settle-dialog').inert=false;$('cover-save').disabled=Boolean(pendingRemote);$('cover-payer').disabled=false;
+    $('add-advance').disabled=false;$('copy-bill').disabled=false;$('record-details').inert=false;
+  }
+});
+function renderSettlementControls(advances){
+  $('settlement-section').hidden=!state.expenses.length;
+  if(!$('settle-dialog').open)return;
+  clearCopy();showError('cover-error','');
+  $('cover-save').disabled=coverSaving;
+  $('cover-form').hidden=!canEditLedger()||!ledger.unrecordedCents;
+  $('add-advance').hidden=$('cover-form').hidden;
+  $('cover-label').textContent=advances.length?'剩余金额由谁垫付？':'谁付了整单？';
+  const labels=paymentNames(ledger.people);
+  $('cover-payer').innerHTML='<option value="">选择付款人</option>'+ledger.people.map(person=>
+    `<option value="${esc(person.id)}">${esc(labels.get(person.id))}</option>`).join('');
+  $('cover-save').textContent=`确认垫付 ${formatMoney(ledger.unrecordedCents)}`;
+  $('record-details').hidden=!advances.length;
+  $('record-label').textContent=`垫付记录（${advances.length}）`;
+}
 function renderAdvances() {
   if(!state||!ledger)return;
-  $('settlement-section').hidden=!state.expenses.length;
-  $('add-advance').hidden=!canEditLedger();
   const advances=state.advances||[];
-  $('settlement-summary').innerHTML=`<div><span>总费用</span><strong>${formatMoney(ledger.totalCents)}</strong></div><div><span>已记录垫付</span><strong>${formatMoney(ledger.paidCents||0)}</strong></div><div><span>尚未记录</span><strong>${formatMoney(ledger.unrecordedCents??ledger.totalCents)}</strong></div>`;
-  $('settlement-plan').innerHTML=settlementMarkup(state,ledger);
-  $('advance-list').innerHTML=advances.length?advances.map(item=>`<article class="advance-row"><span class="expense-icon">${icon('coins')}</span><div class="admin-row-info"><strong>${esc(state.members.find(m=>m.id===item.memberId)?.name||'未知成员')} · ${formatMoney(item.amountCents)}</strong><p>${esc(state.expenses.find(e=>e.id===item.expenseId)?.title||'费用')}${item.note?` · ${esc(item.note)}`:''}</p></div>${canEditLedger()?`<div class="admin-row-actions"><button class="admin-edit" data-edit-advance="${esc(item.id)}">编辑</button>${isAdmin()?`<button class="admin-delete" data-delete-advance="${esc(item.id)}">删除</button>`:''}</div>`:''}</article>`).join(''):'<p class="admin-empty">还没有垫付记录。记录实际付款人后，可核对每个人应收或待付的金额。</p>';
+  renderSettlementControls(advances);
+  if(!$('settle-dialog').open)return;
+  $('settlement-summary').innerHTML=`<div><span>总费用</span><strong>${formatMoney(ledger.totalCents)}</strong></div><div><span>已垫付</span><strong>${formatMoney(ledger.paidCents||0)}</strong></div><div><span>待补记</span><strong>${formatMoney(ledger.unrecordedCents??ledger.totalCents)}</strong></div>`;
+  $('settlement-plan').innerHTML=settlementMarkup(ledger);
+  const labels=paymentNames(ledger.people);
+  $('advance-list').innerHTML=advances.length?advances.map(item=>`<article class="advance-row"><span class="expense-icon">${icon('coins')}</span><div class="admin-row-info"><strong>${esc(labels.get(item.memberId)||'未知成员')} · ${formatMoney(item.amountCents)}</strong><p>${esc(state.expenses.find(e=>e.id===item.expenseId)?.title||'费用')}${item.note?` · ${esc(item.note)}`:''}</p></div>${canEditLedger()?`<div class="admin-row-actions"><button class="admin-edit" data-edit-advance="${esc(item.id)}">编辑</button>${isAdmin()?`<button class="admin-delete" data-delete-advance="${esc(item.id)}">删除</button>`:''}</div>`:''}</article>`).join(''):'<p class="admin-empty">还没有垫付记录。记录实际付款人后，可核对每个人应收或待付的金额。</p>';
 }
-function settlementMarkup(source,calculated) {
+function settlementMarkup(calculated) {
+  const names=paymentNames(calculated.people);
   if(!calculated.totalCents)return '<p class="settlement-notice">尚无费用，无需结算。</p>';
-  if(!calculated.settlementReady)return '<p class="settlement-notice">垫付未录全，暂不生成结算建议。卡片净额仅反映已记录的垫付。</p>';
+  if(!calculated.settlementReady)return '<p class="settlement-notice">记全垫付后，就能看到谁该转给谁。</p>';
   if(!calculated.settlements?.length)return '<p class="settlement-notice success">所有人的垫付与分摊份额相抵，无需互相转账。</p>';
-  return `<div class="settlement-ready"><strong>结算建议</strong><p>根据已记录的垫付与分摊计算，供线下核对；不代表已经收付款。</p>${calculated.settlements.map(item=>`<div class="settlement-transfer"><span>${esc(source.members.find(m=>m.id===item.fromMemberId)?.name||'成员')} <span aria-hidden="true">→</span> ${esc(source.members.find(m=>m.id===item.toMemberId)?.name||'成员')}</span><strong>${formatMoney(item.amountCents)}</strong></div>`).join('')}</div>`;
+  return `<div class="settlement-ready"><strong>结算建议</strong><p>根据各人垫付和应付金额抵扣，仅供核对。</p>${calculated.settlements.map(item=>`<div class="settlement-transfer"><span>${esc(names.get(item.fromMemberId)||'成员')} <span aria-hidden="true">→</span> ${esc(names.get(item.toMemberId)||'成员')}</span><strong>${formatMoney(item.amountCents)}</strong></div>`).join('')}</div>`;
 }
 function openAdvanceEditor(id=null) {
-  if(!canEditLedger())return;
+  if(!canEditLedger()||coverSaving||pendingRemote)return;
   const entry=(state.advances||[]).find(item=>item.id===id),form=$('advance-form');editAdvanceId=entry?.id||null;form.reset();
   $('advance-heading').textContent=entry?'编辑垫付记录':'记录垫付';
   form.elements.expenseId.innerHTML=state.expenses.map(item=>`<option value="${esc(item.id)}">${esc(item.title)}</option>`).join('');
-  form.elements.memberId.innerHTML=[...state.members].sort((a,b)=>a.order-b.order).map(item=>`<option value="${esc(item.id)}">${esc(item.name)}</option>`).join('');
+  const names=paymentNames(ledger.people);
+  form.elements.memberId.innerHTML=ledger.people.map(item=>`<option value="${esc(item.id)}">${esc(names.get(item.id))}</option>`).join('');
+  if(!entry){
+    form.elements.expenseId.value=ledger.expenses.find(exp=>exp.unrecordedCents>0)?.id||'';
+    form.elements.memberId.innerHTML='<option value="">选择付款人</option>'+form.elements.memberId.innerHTML;
+  }
   if(entry){form.elements.expenseId.value=entry.expenseId;form.elements.memberId.value=entry.memberId;form.elements.amount.value=(entry.amountCents/100).toFixed(2);form.elements.note.value=entry.note||'';}
   showError('advance-error','');updateAdvanceCapacity();$('advance-dialog').showModal();
 }
 function updateAdvanceCapacity(){
   const expense=state?.expenses.find(item=>item.id===$('advance-form').elements.expenseId.value);
   const paid=(state?.advances||[]).filter(item=>item.expenseId===expense?.id&&item.id!==editAdvanceId).reduce((sum,item)=>sum+item.amountCents,0);
+  $('fill-capacity').disabled=!expense||expense.amountCents<=paid;
+  $('fill-capacity').dataset.cents=String(expense?expense.amountCents-paid:0);
   $('advance-capacity').textContent=expense?`本笔费用 ${formatMoney(expense.amountCents)}，其余垫付已记 ${formatMoney(paid)}，最多可录 ${formatMoney(expense.amountCents-paid)}。`:'请先添加费用与聚餐成员。';
 }
 async function loadSessions(){
@@ -975,6 +1203,10 @@ $('draft-confirm').addEventListener('click',async()=>{
     renderSummary();renderSync();saveStatus(invalidInputs.size?'草稿已恢复 · 请检查金额':dirty.size?'正在恢复草稿…':'已同步最新账单',invalidInputs.size?'error':'');
     if(dirty.size)flushSaves().catch(()=>{});
   }catch(error){showError('draft-error',error.message);}
+});
+$('fill-capacity').addEventListener('click',()=>{
+  updateAdvanceCapacity();
+  $('advance-form').elements.amount.value=(Number($('fill-capacity').dataset.cents)/100).toFixed(2);
 });
 $('add-advance').addEventListener('click',()=>openAdvanceEditor());$('advance-form').elements.expenseId.addEventListener('change',updateAdvanceCapacity);
 $('advance-dialog').addEventListener('close',()=>{editAdvanceId=null;$('advance-form').reset();});
@@ -1013,6 +1245,14 @@ window.addEventListener('online',()=>{if(user&&dirty.size)flushSaves().catch(()=
 
 function sealPrivateView() {
   authGeneration++;user=null;csrfToken='';
+  clearCopy();$('dish-search').value='';$('cover-payer').innerHTML='';
+  for(const id of ['cover-save','expense-preview','picker-preview','record-label','cover-error','advance-error','expense-edit-error','login-error','toast'])$(id).textContent='';
+  $('toast').hidden=true;$('login-error').hidden=true;
+  $('fill-capacity').dataset.cents='0';
+  $('record-details').open=false;
+  $('member-add-details').open=false;
+  $('account-add-details').open=false;
+  for(const id of ['admin-error','member-edit-error','sessions-error','account-edit-error','reset-password-error','password-error','reset-bill-error','participants-error','draft-error'])showError(id,'');
   clearLocalEdits();closeAccountEditor();resetAuditLogs();accountListGeneration++;
   state=null;serverState=null;ledger=null;accounts=[];lastSyncAt=null;syncError='';
   participantDraft.clear();expenseEditorDraft.clear();detailMemberId=null;
@@ -1021,7 +1261,7 @@ function sealPrivateView() {
   ['member-edit-form','account-form','account-edit-form','login-form','content-form','participants-form'].forEach(id=>$(id).reset());
   $('member-avatar-input').value='';$('advance-form').elements.expenseId.innerHTML='';$('advance-form').elements.memberId.innerHTML='';
   ['hero-total','bar-total','bar-allocated','balance-difference','participants-heading','participants-remainder','reset-password-description','reset-bill-summary','advance-capacity'].forEach(id=>$(id).textContent='');
-  $('content-load-error').hidden=true;$('settlement-section').hidden=true;$('people-section').hidden=true;
+  $('access-error').hidden=true;$('content-load-error').hidden=true;$('settlement-section').hidden=true;$('people-section').hidden=true;
   applyContent();renderContentEditor();renderAuth();switchView(currentView==='releases'?'releases':'ledger');saveStatus('请登录查看账单');
 }
 async function loadPrivateData() {
@@ -1032,7 +1272,7 @@ async function loadPrivateData() {
   applyContent();renderContentEditor();acceptRemote(remote);renderAuth();
   $('content-load-error').hidden=true;showError('global-error','');
 }
-$('access-login').addEventListener('click',openLogin);
+
 async function init(){
   sealPrivateView();
   try {
